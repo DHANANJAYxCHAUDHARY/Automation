@@ -1,0 +1,199 @@
+{
+  "name": "Announce completed work on LinkedIn",
+  "nodes": [
+    {
+      "parameters": {
+        "owner": {
+          "__rl": true,
+          "value": "YOUR_GITHUB_USERNAME",
+          "mode": "list"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "YOUR_REPO_NAME",
+          "mode": "list"
+        },
+        "events": ["pull_request", "issues"]
+      },
+      "id": "github-trigger",
+      "name": "GitHub Trigger",
+      "type": "n8n-nodes-base.githubTrigger",
+      "typeVersion": 1,
+      "position": [-400, 0],
+      "credentials": {
+        "githubApi": {
+          "id": "REPLACE_WITH_YOUR_GITHUB_CREDENTIAL_ID",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-action-closed",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "closed",
+              "operator": { "type": "string", "operation": "equals" }
+            },
+            {
+              "id": "cond-merged-or-issue",
+              "leftValue": "={{ $json.pull_request ? $json.pull_request.merged : true }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "filter-completed",
+      "name": "Only merged PRs / closed issues",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-160, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "kind",
+              "name": "kind",
+              "type": "string",
+              "value": "={{ $json.pull_request ? 'pull request' : 'issue' }}"
+            },
+            {
+              "id": "title",
+              "name": "title",
+              "type": "string",
+              "value": "={{ $json.pull_request ? $json.pull_request.title : $json.issue.title }}"
+            },
+            {
+              "id": "body",
+              "name": "body",
+              "type": "string",
+              "value": "={{ ($json.pull_request ? $json.pull_request.body : $json.issue.body) || '' }}"
+            },
+            {
+              "id": "url",
+              "name": "url",
+              "type": "string",
+              "value": "={{ $json.pull_request ? $json.pull_request.html_url : $json.issue.html_url }}"
+            },
+            {
+              "id": "repo",
+              "name": "repo",
+              "type": "string",
+              "value": "={{ $json.repository.full_name }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-details",
+      "name": "Extract details",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [80, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"claude-sonnet-4-6\", max_tokens: 300, messages: [ { role: \"user\", content: `Write a short, genuine-sounding LinkedIn post (3-5 sentences, no hashtag spam, at most 2 relevant hashtags) announcing that the following ${$json.kind} was just completed on the '${$json.repo}' project. Title: ${$json.title}. Description: ${($json.body || '').slice(0, 500)}. End with this link on its own line: ${$json.url}. Return only the post text, nothing else.` } ] }) }}",
+        "options": {}
+      },
+      "id": "draft-post",
+      "name": "Draft post with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [320, 0],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_YOUR_ANTHROPIC_HEADER_CREDENTIAL_ID",
+          "name": "Anthropic x-api-key header"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "postText",
+              "name": "postText",
+              "type": "string",
+              "value": "={{ $json.content.map(c => c.text).join('') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "get-post-text",
+      "name": "Get post text",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [560, 0]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "text": "={{ $json.postText }}",
+        "shareMediaCategory": "NONE",
+        "postAs": "person"
+      },
+      "id": "post-to-linkedin",
+      "name": "Post to LinkedIn",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [800, 0],
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_LINKEDIN_CREDENTIAL_ID",
+          "name": "LinkedIn account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "GitHub Trigger": {
+      "main": [[{ "node": "Only merged PRs / closed issues", "type": "main", "index": 0 }]]
+    },
+    "Only merged PRs / closed issues": {
+      "main": [
+        [{ "node": "Extract details", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Extract details": {
+      "main": [[{ "node": "Draft post with Claude", "type": "main", "index": 0 }]]
+    },
+    "Draft post with Claude": {
+      "main": [[{ "node": "Get post text", "type": "main", "index": 0 }]]
+    },
+    "Get post text": {
+      "main": [[{ "node": "Post to LinkedIn", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "placeholder"
+  }
+}
